@@ -1,28 +1,34 @@
 # dlna-mirror
 
-Mac ekranını ve sistem sesini DLNA ile televizyona canlı gönderir. Kullanıcıyla Türkçe konuş; README, yorumlar, çıktı ve commit mesajları Türkçe.
+Mac ekranını ve sistem sesini aynı ağdaki tarayıcılara veya DLNA televizyona canlı gönderir. Kullanıcıyla Türkçe konuş; README, yorumlar, çıktı ve commit mesajları Türkçe.
 
 ## Komutlar
 
 ```bash
 make                           # sysaudio'yu derler
 python3 mirror.py --list       # TV'yi bulur; yayın başlatmaz
-python3 mirror.py              # yayını başlatır, Ctrl-C ile durur
+python3 mirror.py              # tarayıcı yayını, Ctrl-C ile durur
+python3 mirror.py --tv         # DLNA TV yayını
 pkill -TERM -f mirror.py       # arka plandaki yayını durdurur
-python3 -I -m py_compile mirror.py
+python3 -m py_compile mirror.py web.py
 ```
 
-Otomatik test yok. `mirror.py` gerçek TV'de kullanıcının ekranını gösterir ve oynayanı keser; kullanıcı istemeden çalıştırma.
+Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca TV'de oynayanı keser; kullanıcı istemeden çalıştırma. `mirror.py`'yi `-I` ile çalıştırma, `web` bulunamaz.
 
 ## Mimari
 
-- `mirror.py`: SSDP ile TV'yi bulur, HTTP sunucusunu açar, AVTransport komutlarını gönderir. Her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır. Yalnızca standart kütüphane; Python 3.9 ile uyumlu kalmalı.
+- `mirror.py`: komut satırı, ffmpeg komutları ve DLNA TV yolu. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır.
+- `web.py` + `viewer.html`: tarayıcı yolu. `Hub` tek `Capture` hattını bütün izleyicilere dağıtır; geride kalan izleyici kapatılır, sayfa yeniden bağlanır. Sayfa MSE / ManagedMediaSource kullanır.
+- Yalnızca standart kütüphane; Python 3.9 ile uyumlu kalmalı.
 - `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. Koparsa yeniden bağlanır, boşluğu sessizlikle doldurur.
 - `sysaudio` derlenmiş dosyadır, git'e girmez.
 
 ## Korunacak kurallar
 
-- Yayın sunucusu yalnızca TV'nin IP'sine ve `/screen.ts` yoluna yanıt verir; `0.0.0.0` değil, TV'ye giden arayüzün adresine bağlanır. Yayın ekranın tamamını şifresiz taşır.
+- Tarayıcı yayınında her yol rastgele kodla korunur; kod sabitlenmez, CORS açılmaz, yakalama izleyici yokken çalışmaz.
+- İki yayında da tek arayüz adresine bağlan, `0.0.0.0` kullanma.
+- Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır; ffmpeg komutu hemen çalıştırılmalı. `-probesize 32` olmadan ffmpeg sesi 4 sn bekletir ve ses 1,4 sn geri kalır.
+- TV yayın sunucusu yalnızca TV'nin IP'sine ve `/screen.ts` yoluna yanıt verir. Yayın ekranın tamamını şifresiz taşır.
 - `discover()` yalnızca yanıtı veren IP'deki adresleri kabul eder.
 - Depoya IP, MAC, kullanıcı yolu, ekran kaydı veya log koyma.
 - Durdurma `Stop` göndermeli ve `ffmpeg`/`sysaudio` süreci bırakmamalı.
@@ -36,6 +42,8 @@ Otomatik test yok. `mirror.py` gerçek TV'de kullanıcının ekranını gösteri
 - `PLAYING` tek başına kanıt değil: ses yardımcısı ölmüşken de geldi. Veri akışını (`netstat -anb -p tcp`) ve `sysaudio` sürecini de kontrol et.
 - Yayın sürerken ikinci ekran/ses yakalama takıldı, o sırada yayının ses yakalaması da koptu. Test için paralel yakalama başlatma.
 - avfoundation'da `nv12` takıldı, `bgr0` çalışıyor.
+- Saat düzeltmesinden sonra DLNA yolu gerçek TV'de denenmedi (dosyada ses farkı 0,11 sn ölçüldü).
+- Aşağıdaki gecikmeler ffmpeg'in eski açılış süresini de içerir.
 - `--quality low`, sabit hızlı akışla denenmedi. Ses yeniden bağlanması ayrıca denenmedi.
 
 ### Gecikme
@@ -52,4 +60,4 @@ Yöntem: GET anından geçen süre eksi `GetPositionInfo` RelTime. Yaklaşıktı
 | Sabit 20 Mbit/s | 9,6 sn |
 | Başta boş TS paketi | 6,6–8,6 sn, tutarsız |
 
-Kalan gecikme büyük olasılıkla TV'nin tamponu. Denenmemiş fikir: TV tarayıcısında açılan bir sayfadan yayın; tarayıcı DIAL'de denenen adlarla uzaktan açılamadı.
+Kalan gecikme büyük olasılıkla TV'nin tamponu. TV tarayıcısında `web.py` sayfası denenmedi; tarayıcı DIAL'de denenen adlarla uzaktan açılamadı.

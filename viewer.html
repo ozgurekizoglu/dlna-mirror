@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mac ekranı</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 18px system-ui, sans-serif; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 24px; display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; padding: 0 16px; }
+  button { font: inherit; padding: 12px 20px; border: 0; border-radius: 10px; background: #fff; color: #000; cursor: pointer; }
+  #msg { background: #000c; padding: 8px 14px; border-radius: 8px; }
+  #msg:empty { display: none; }
+</style>
+<video id="v" muted autoplay playsinline></video>
+<div id="bar"><span id="msg" role="status">Bağlanıyor…</span><button id="sound">Sesi aç</button><button id="full">Tam ekran</button></div>
+<script>
+const v = document.getElementById('v'), msg = document.getElementById('msg');
+const sound = document.getElementById('sound'), full = document.getElementById('full');
+const MS = window.ManagedMediaSource || window.MediaSource;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+sound.onclick = () => { v.muted = !v.muted; v.play(); sound.textContent = v.muted ? 'Sesi aç' : 'Sesi kapat'; };
+full.onclick = () => v.requestFullscreen ? v.requestFullscreen() : v.webkitEnterFullscreen && v.webkitEnterFullscreen();
+
+async function session() {
+  const abort = new AbortController();
+  let timer, url;
+  try {
+    const res = await fetch(location.pathname.replace(/\/$/, '') + '/stream', { signal: abort.signal });
+    if (!res.ok) throw new Error('Mac yayını veremiyor (' + res.status + ')');
+    const codec = res.headers.get('X-Codec');
+    if (!MS.isTypeSupported(codec)) { msg.textContent = 'Bu tarayıcı videoyu desteklemiyor.'; return false; }
+    const ms = new MS();
+    v.disableRemotePlayback = true;
+    url = v.src = URL.createObjectURL(ms);
+    await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
+    const sb = ms.addSourceBuffer(codec);
+    const idle = () => new Promise((ok, bad) => {
+      sb.addEventListener('updateend', ok, { once: true });
+      sb.addEventListener('error', () => bad(new Error('Video çözülemedi')), { once: true });
+    });
+    timer = setInterval(() => {
+      const b = v.buffered;
+      if (!b.length) return;
+      const i = b.length - 1, end = b.end(i);
+      // Canlı noktadan koptuysa veya boşluğa düştüyse öne atla.
+      if (v.currentTime < b.start(i) || end - v.currentTime > 2.5) v.currentTime = Math.max(b.start(i), end - 0.7);
+      if (v.paused) v.play().catch(() => {});
+    }, 500);
+    const reader = res.body.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const p = idle(); sb.appendBuffer(value); await p;
+      msg.textContent = '';
+      if (v.buffered.length && v.currentTime - v.buffered.start(0) > 20) {
+        const r = idle(); sb.remove(0, v.currentTime - 10); await r;
+      }
+    }
+  } finally {
+    clearInterval(timer);
+    abort.abort();
+    if (url) URL.revokeObjectURL(url);
+  }
+  return true;
+}
+
+(async () => {
+  if (!MS) { msg.textContent = 'Bu tarayıcı desteklenmiyor. iPhone için iOS 17.1 veya üstü gerekir.'; return; }
+  for (;;) {
+    try { if (!await session()) return; } catch (e) { console.error(e); }
+    msg.textContent = 'Bağlantı koptu, yeniden bağlanılıyor…';
+    await wait(2000);
+  }
+})();
+</script>
+</html>

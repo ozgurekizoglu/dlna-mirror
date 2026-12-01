@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mac ekranını ve sistem sesini DLNA ile televizyona canlı gönderir. Durdurmak: Ctrl-C."""
+"""Mac ekranını ve sesini aynı ağdaki tarayıcılara veya DLNA televizyona yayınlar. Durdurmak: Ctrl-C."""
 import argparse
 import html
 import http.server
@@ -17,6 +17,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from urllib.parse import urljoin, urlsplit
 
+import web
+
 AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
 UPNP = "{urn:schemas-upnp-org:device-1-0}"
@@ -27,24 +29,40 @@ QUALITY = {  # genişlik, yükseklik, video, ses, sabit toplam bit hızı
 }
 
 
-def ffmpeg_cmd(quality):
-    w, h, vb, ab, total = QUALITY[quality]
+def encode_cmd(quality, gop):
+    """Komut üretildiği ana bağlıdır; hemen çalıştırılmalı."""
+    w, h, vb, ab, _ = QUALITY[quality]
+    # avfoundation sistem saatini kullanır. Sesi de ona bağla; yoksa ffmpeg'in açılış süresi kadar geri kalır.
+    uptime = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    probe = ["-probesize", "32", "-analyzeduration", "0"]
     return [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-copyts",
+        *probe, "-use_wallclock_as_timestamps", "1", "-itsoffset", f"{uptime - time.time():.6f}",
         "-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
-        "-thread_queue_size", "64", "-f", "avfoundation", "-framerate", "30",
+        *probe, "-thread_queue_size", "64", "-f", "avfoundation", "-framerate", "30",
         "-pixel_format", "bgr0", "-capture_cursor", "1", "-i", "Capture screen 0:none",
-        "-map", "1:v", "-map", "0:a",
+        "-map", "1:v", "-map", "0:a", "-output_ts_offset", f"{-uptime:.6f}",
+        "-af", "aresample=async=1000:min_hard_comp=0.1",
         "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:"
                f"out_color_matrix=bt709:out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
         "-r", "30", "-c:v", "h264_videotoolbox", "-realtime", "1", "-profile:v", "high", "-level", "4.1",
-        "-b:v", vb, "-maxrate", vb, "-bufsize", vb, "-g", "30",
+        "-b:v", vb, "-maxrate", vb, "-bufsize", vb, "-g", str(gop),
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:a", "aac", "-b:a", ab,
-        # Sabit hız, TV'nin başlangıç tamponunu erken doldurur: MB181X'te ~8,9 sn yerine ~7 sn gecikme.
-        "-muxdelay", "0", "-muxpreload", "0", "-max_interleave_delta", "200000", "-muxrate", total,
-        "-flush_packets", "1", "-f", "mpegts", "pipe:1",
+        "-c:a", "aac", "-b:a", ab, "-max_interleave_delta", "200000", "-flush_packets", "1",
     ]
+
+
+def ffmpeg_cmd(quality):
+    """TV için MPEG-TS."""
+    # Sabit hız, TV'nin başlangıç tamponunu erken doldurur: MB181X'te ~8,9 sn yerine ~7 sn gecikme.
+    return encode_cmd(quality, 30) + [
+        "-muxdelay", "0", "-muxpreload", "0", "-muxrate", QUALITY[quality][4], "-f", "mpegts", "pipe:1"]
+
+
+def ffmpeg_web_cmd(quality):
+    """Tarayıcı için parçalı MP4; her parça yarım saniye ve anahtar kareyle başlar."""
+    return encode_cmd(quality, 15) + [
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof+frag_discont", "-f", "mp4", "pipe:1"]
 
 
 def discover(seconds=4):
@@ -197,11 +215,31 @@ def mirror(control, url):
             return
 
 
+def broadcast(quality):
+    host, token = web.lan_ip(), web.new_token()
+    hub = web.Hub([AUDIO], lambda: ffmpeg_web_cmd(quality))
+    try:
+        srv = web.make_server(host, web.PORT, hub, token)
+    except OSError as e:
+        sys.exit(f"Yayın açılamadı ({host}:{web.PORT}): {e}")
+    try:
+        print(f"Aynı ağdaki cihazın tarayıcısında aç:\n\n  http://{host}:{web.PORT}/{token}\n\n"
+              "Bu adresi bilen herkes ekranını görür. Durdurmak: Ctrl-C", flush=True)
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+        hub.stop()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--tv", help="TV'nin IP adresi veya adının bir parçası")
+    ap.add_argument("--tv", nargs="?", const="", metavar="AD_VEYA_IP",
+                    help="tarayıcı yerine DLNA TV'ye gönder; birden fazlaysa adı veya IP'si")
     ap.add_argument("--quality", choices=QUALITY, default="high", help="high: 1080p 8M, low: 720p 1,5M")
-    ap.add_argument("--list", action="store_true", help="ağdaki cihazları göster ve çık")
+    ap.add_argument("--list", action="store_true", help="ağdaki DLNA TV'leri göster ve çık")
     a = ap.parse_args()
     if a.list:
         for name, ip, _ in discover():
@@ -217,6 +255,8 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
 
+    if a.tv is None:
+        return broadcast(a.quality)
     try:
         name, ip, control = find_tv(a.tv)
     except KeyboardInterrupt:
