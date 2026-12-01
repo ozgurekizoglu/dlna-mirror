@@ -22,7 +22,7 @@ python3 mirror.py
 |---|---|
 | `--list` | Ağdaki cihazları göster |
 | `--tv AD_VEYA_IP` | Birden fazla cihaz varsa seç |
-| `--quality low` | 720p, 1,5 Mbit/s (takılırsa); varsayılan 1080p, 8 Mbit/s |
+| `--quality low` | 720p, 1,5 Mbit/s (hat üzerinde sabit 2,5; takılırsa); varsayılan 1080p, 8 Mbit/s (hat üzerinde sabit 10 Mbit/s) |
 
 Durdurmak için Ctrl-C.
 
@@ -34,7 +34,7 @@ Durdurmak için Ctrl-C.
 
 ## Bilinen sınırlar
 
-- Birkaç saniye gecikme olur. Ses Mac'ten de çıkar; yankı olursa Mac'in sesini kıs.
+- Gecikme MB181X'te yaklaşık 7 sn; çoğu TV'nin kendi DLNA tamponundan gelir, buradan kaldırılamaz. Ses Mac'ten de çıkar; yankı olursa Mac'in sesini kıs.
 - Yalnızca ana ekran yansıtılır.
 - TV ağdan düşerse yayın kendiliğinden yeniden başlamaz. Wireless Display menüsünü açmak TV'yi ağdan düşürebilir.
 - Yayın şifresizdir ve bildirimler dahil ekrandaki her şeyi içerir. Güvenilmeyen ağda kullanma.

@@ -21,14 +21,14 @@ AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
 UPNP = "{urn:schemas-upnp-org:device-1-0}"
 AUDIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sysaudio")
-QUALITY = {  # genişlik, yükseklik, video bit hızı, ses bit hızı
-    "high": (1920, 1080, "8M", "192k"),
-    "low": (1280, 720, "1500k", "128k"),
+QUALITY = {  # genişlik, yükseklik, video, ses, sabit toplam bit hızı
+    "high": (1920, 1080, "8M", "192k", "10M"),
+    "low": (1280, 720, "1500k", "128k", "2500k"),
 }
 
 
 def ffmpeg_cmd(quality):
-    w, h, vb, ab = QUALITY[quality]
+    w, h, vb, ab, total = QUALITY[quality]
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
         "-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
@@ -40,7 +40,10 @@ def ffmpeg_cmd(quality):
         "-r", "30", "-c:v", "h264_videotoolbox", "-realtime", "1", "-profile:v", "high", "-level", "4.1",
         "-b:v", vb, "-maxrate", vb, "-bufsize", vb, "-g", "30",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:a", "aac", "-b:a", ab, "-flush_packets", "1", "-f", "mpegts", "pipe:1",
+        "-c:a", "aac", "-b:a", ab,
+        # Sabit hız, TV'nin başlangıç tamponunu erken doldurur: MB181X'te ~8,9 sn yerine ~7 sn gecikme.
+        "-muxdelay", "0", "-muxpreload", "0", "-max_interleave_delta", "200000", "-muxrate", total,
+        "-flush_packets", "1", "-f", "mpegts", "pipe:1",
     ]
 
 
