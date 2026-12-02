@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 import threading
+import time
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer.html")
 PORT = 8765
@@ -113,6 +114,15 @@ class Capture:
             p.wait()
 
 
+def device_of(user_agent):
+    for key, name in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Macintosh", "Mac"),
+                      ("Windows", "Windows"), ("SmartTV", "TV"), ("Tizen", "TV"), ("Web0S", "TV"),
+                      ("CrOS", "Chromebook"), ("Linux", "Linux")):
+        if key in user_agent:
+            return name
+    return "Bilinmiyor"
+
+
 class Hub:
     """İlk izleyicide yakalamayı başlatır, son izleyici çıkınca durdurur."""
 
@@ -120,6 +130,23 @@ class Hub:
         self.audio_cmd, self.make_video_cmd = audio_cmd, make_video_cmd
         self.lock = threading.Lock()
         self.cap = None
+        self.watching = {}
+
+    def seen(self, ip, user_agent):
+        key = object()
+        with self.lock:
+            self.watching[key] = {"ip": ip, "device": device_of(user_agent), "since": time.time()}
+        print("İzleyici bağlandı:", ip, flush=True)
+        return key
+
+    def gone(self, key):
+        with self.lock:
+            v = self.watching.pop(key)
+        print("İzleyici ayrıldı:", v["ip"], flush=True)
+
+    def viewers(self):
+        with self.lock:
+            return sorted(self.watching.values(), key=lambda v: v["since"])
 
     def join(self):
         with self.lock:
@@ -167,7 +194,7 @@ def make_server(host, port, hub, token):
             self.wfile.write(body)
 
         def stream(self):
-            ip = self.client_address[0]
+            key = None
             try:
                 cap, q = hub.join()
             except OSError as e:
@@ -179,7 +206,7 @@ def make_server(host, port, hub, token):
                     init = None
                 if init is None:
                     return self.send_error(503)
-                print("İzleyici bağlandı:", ip, flush=True)
+                key = hub.seen(self.client_address[0], self.headers.get("User-Agent", ""))
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
                 self.send_header("X-Codec", codec_of(init))
@@ -197,7 +224,8 @@ def make_server(host, port, hub, token):
             finally:
                 self.close_connection = True
                 cap.leave(q)
-                print("İzleyici ayrıldı:", ip, flush=True)
+                if key:
+                    hub.gone(key)
 
         def log_message(self, *args):
             pass
@@ -206,12 +234,6 @@ def make_server(host, port, hub, token):
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
-
-
-def lan_ip():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect(("192.0.2.1", 9))  # paket göndermez; varsayılan ağ arayüzünün adresini verir
-        return s.getsockname()[0]
 
 
 def new_token():

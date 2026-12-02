@@ -12,9 +12,27 @@ TV'deki "Wireless Display" (Miracast) bağlantısı değildir; macOS Miracast de
 
 - macOS 13 veya üstü, Xcode komut satırı araçları, Python 3.9+
 - `brew install ffmpeg`
-- Terminal uygulaması için **Ekran Kaydı** izni (Sistem Ayarları → Gizlilik ve Güvenlik)
+- Yayını başlatan uygulama (TV Cast veya Terminal) için **Ekran Kaydı** izni: Sistem Ayarları → Gizlilik ve Güvenlik
 
-## Kullanım
+## Kontrol paneli
+
+```bash
+make app
+```
+
+Bu, depo klasöründe **TV Cast** uygulamasını oluşturur. Aç; panel tarayıcında `http://127.0.0.1:8764` adresinde açılır. Buradan:
+
+- telefon ve tarayıcı yayınını başlatıp QR kodu gösterebilir,
+- ağdaki TV'leri tarayıp birine yayın yapabilir,
+- izleyen cihazları görebilir, yayını durdurabilir, kaliteyi seçebilirsin.
+
+Uygulama açıkken menü çubuğunda TV simgesi durur: **Paneli aç** ve **TV Cast'i kapat**. Uygulamayı yeniden açmak da paneli gösterir. Kapatınca açık yayın da durur. Panel yalnızca bu Mac'ten açılır.
+
+- İlk yayında macOS, TV Cast için Ekran Kaydı izni ister. İzni verdikten sonra uygulamayı kapatıp yeniden açman gerekebilir.
+- Uygulama depo klasörünün yolunu içinde tutar. Depoyu taşırsan `make app`'i yeniden çalıştır. Uygulamayı Programlar klasörüne kopyalayabilirsin.
+- Kayıtlar: `~/Library/Logs/TV Cast.log`
+
+## Komut satırı
 
 ```bash
 make
@@ -34,6 +52,8 @@ Durdurmak için Ctrl-C.
 
 ## Nasıl çalışır
 
+- `cast.py` yayın motorudur; `mirror.py` (komut satırı) ve `panel.py` (kontrol paneli) onu kullanır.
+
 - `sysaudio` (ScreenCaptureKit) sistem sesini, ffmpeg ekranı yakalar ve H.264/AAC üretir.
 - **Tarayıcı:** tek yakalama parçalı MP4 olarak bütün izleyicilere dağıtılır. İlk izleyicide başlar, son izleyici çıkınca durur. Adresteki rastgele kod olmadan sayfa açılmaz.
 - **TV:** SSDP ile bulunur, MPEG-TS yalnızca TV'nin IP'sine verilir, AVTransport ile oynatılır.
@@ -47,4 +67,5 @@ Durdurmak için Ctrl-C.
 - TV ağdan düşerse yayın kendiliğinden yeniden başlamaz. Wireless Display menüsünü açmak TV'yi ağdan düşürebilir.
 - Adresi bilen herkes izleyebilir; kod her başlatmada değişir. Yayın şifresizdir ve bildirimler dahil ekrandaki her şeyi içerir. Güvenilmeyen ağda kullanma.
 - TV, komutu ara sıra `501` ile reddeder; birkaç kez yeniden denenir.
+- Aynı anda tek yayın açılır: panelde yeni yayın başlatmak eskisini durdurur. Terminalden açık bir yayın varken panel tarayıcı yayını başlatamaz.
 - Aynı anda ikinci bir ekran kaydı, ses yakalamayı koparabilir veya kaydı takabilir.

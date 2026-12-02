@@ -5,26 +5,33 @@ Mac ekranını ve sistem sesini aynı ağdaki tarayıcılara veya DLNA televizyo
 ## Komutlar
 
 ```bash
-make                           # sysaudio'yu derler
+make                           # sysaudio ve qrcode'u derler
+make app                       # TV Cast.app (paneli açan uygulama)
+python3 panel.py --no-browser  # kontrol paneli: http://127.0.0.1:8764
 python3 mirror.py --list       # TV'yi bulur; yayın başlatmaz
 python3 mirror.py              # tarayıcı yayını, Ctrl-C ile durur
 python3 mirror.py --tv         # DLNA TV yayını
-pkill -TERM -f mirror.py       # arka plandaki yayını durdurur
-python3 -m py_compile mirror.py web.py
+pkill -TERM -f 'mirror.py|panel.py'  # arka plandaki yayını/paneli durdurur
+python3 -m py_compile cast.py mirror.py panel.py web.py
 ```
 
-Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca TV'de oynayanı keser; kullanıcı istemeden çalıştırma. `mirror.py`'yi `-I` ile çalıştırma, `web` bulunamaz.
+Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca TV'de oynayanı keser; kullanıcı istemeden çalıştırma. Python dosyalarını `-I` ile çalıştırma, yerel modüller bulunamaz. Panelde yayın başlatmak ekranı yakalar; denemeyi yalnızca kullanıcı isterse yap.
 
 ## Mimari
 
-- `mirror.py`: komut satırı, ffmpeg komutları ve DLNA TV yolu. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır.
+- `cast.py`: yayın motoru. ffmpeg komutları, SSDP keşfi, `soap`, `WebCast` ve `TvCast`. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır.
+- `mirror.py`: komut satırı. `panel.py` + `panel.html`: kontrol paneli; `Controller` aynı anda tek yayın tutar, başlat/durdur sırayla çalışır.
+- `qrcode.swift`: paneldeki QR kodu üretir. `launcher.swift`: TV Cast.app'in kendisi; paneli alt süreç olarak başlatır, menü çubuğunda durur, panel kapanınca çıkar. Depo yolu Info.plist'teki `TVCastRepo` anahtarındadır. Kabuk betiği uygulama yapma: macOS onu takip edemiyor, ikinci açılışta "artık açık değil" hatası veriyor.
 - `web.py` + `viewer.html`: tarayıcı yolu. `Hub` tek `Capture` hattını bütün izleyicilere dağıtır; geride kalan izleyici kapatılır, sayfa yeniden bağlanır. Sayfa MSE / ManagedMediaSource kullanır.
 - Yalnızca standart kütüphane; Python 3.9 ile uyumlu kalmalı.
 - `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. Koparsa yeniden bağlanır, boşluğu sessizlikle doldurur.
-- `sysaudio` derlenmiş dosyadır, git'e girmez.
+- `sysaudio`, `qrcode` ve `TV Cast.app` derlenmiş dosyalardır, git'e girmez.
 
 ## Korunacak kurallar
 
+- Panel yalnızca 127.0.0.1'e bağlanır; Host ve Origin kontrolü ile POST'taki `X-TV-Cast: 1` başlığı başka sitelerin paneli kullanmasını engeller. Bunları gevşetme.
+- Panel TV yayınını yalnızca son taramada bulunan cihazlara yapar; istekten gelen adrese doğrudan yayın yapma.
+- Yayın sunucusu durdurulunca `server_close()` çağrılmalı, yoksa 8765 dolu kalır ve panel yeniden başlatamaz.
 - Tarayıcı yayınında her yol rastgele kodla korunur; kod sabitlenmez, CORS açılmaz, yakalama izleyici yokken çalışmaz.
 - İki yayında da tek arayüz adresine bağlan, `0.0.0.0` kullanma.
 - Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır; ffmpeg komutu hemen çalıştırılmalı. `-probesize 32` olmadan ffmpeg sesi 4 sn bekletir ve ses 1,4 sn geri kalır.
@@ -44,6 +51,7 @@ Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca 
 - avfoundation'da `nv12` takıldı, `bgr0` çalışıyor.
 - Saat düzeltmesinden sonra DLNA yolu gerçek TV'de denenmedi (dosyada ses farkı 0,11 sn ölçüldü).
 - Aşağıdaki gecikmeler ffmpeg'in eski açılış süresini de içerir.
+- Panel bu Mac'te tarayıcıyla uçtan uca denendi (başlat, izleyici listesi, durdur, kapat). TV Cast.app'ten yayın denenmedi: Ekran Kaydı iznini kullanıcı vermeli. Panelden TV yayını gerçek TV'de denenmedi.
 - `--quality low`, sabit hızlı akışla denenmedi. Ses yeniden bağlanması ayrıca denenmedi.
 
 ### Gecikme
