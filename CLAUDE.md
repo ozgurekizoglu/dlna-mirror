@@ -13,18 +13,21 @@ python3 mirror.py              # tarayıcı yayını, Ctrl-C ile durur
 python3 mirror.py --tv         # DLNA TV yayını
 pkill -TERM -f 'mirror.py|panel.py'  # arka plandaki yayını/paneli durdurur
 python3 -m py_compile cast.py mirror.py panel.py web.py
+python3 -m unittest -v         # testler, ~20 sn; ekran yakalamaz
+./sysaudio --check             # Ekran Kaydı izni: 0 var, 1 yok; yakalama yapmaz
 ```
 
-Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca TV'de oynayanı keser; kullanıcı istemeden çalıştırma. Python dosyalarını `-I` ile çalıştırma, yerel modüller bulunamaz. Panelde yayın başlatmak ekranı yakalar; denemeyi yalnızca kullanıcı isterse yap.
+`test_cast.py` ffmpeg, ses yardımcısı ve TV'yi sahte süreçlerle taklit eder; gerçek yakalamayı, gerçek TV'yi ve tarayıcıda MSE oynatmayı sınamaz. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca TV'de oynayanı keser; kullanıcı istemeden çalıştırma. Python dosyalarını `-I` ile çalıştırma, yerel modüller bulunamaz. Panelde yayın başlatmak ekranı yakalar; denemeyi yalnızca kullanıcı isterse yap.
 
 ## Mimari
 
-- `cast.py`: yayın motoru. ffmpeg komutları, SSDP keşfi, `soap`, `WebCast` ve `TvCast`. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır.
+- `cast.py`: yayın motoru. ffmpeg komutları, SSDP keşfi, `soap`, `WebCast` ve `TvCast`. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır; yeni istek gelince eski hat öldürülür (aynı anda tek yakalama).
+- `web.spawn` / `web.stop_all`: iki yolun ortak `sysaudio | ffmpeg | caffeinate -di -w <ffmpeg>` hattı. caffeinate yakalama sürerken Mac'in ve ekranın uyumasını engeller, ffmpeg bitince kendisi çıkar.
 - `mirror.py`: komut satırı. `panel.py` + `panel.html`: kontrol paneli; `Controller` aynı anda tek yayın tutar, başlat/durdur sırayla çalışır.
 - `qrcode.swift`: paneldeki QR kodu üretir. `launcher.swift`: TV Cast.app'in kendisi; paneli alt süreç olarak başlatır, menü çubuğunda durur, panel kapanınca çıkar. Depo yolu Info.plist'teki `TVCastRepo` anahtarındadır. Kabuk betiği uygulama yapma: macOS onu takip edemiyor, ikinci açılışta "artık açık değil" hatası veriyor.
 - `web.py` + `viewer.html`: tarayıcı yolu. `Hub` tek `Capture` hattını bütün izleyicilere dağıtır; geride kalan izleyici kapatılır, sayfa yeniden bağlanır. Sayfa MSE / ManagedMediaSource kullanır.
 - Yalnızca standart kütüphane; Python 3.9 ile uyumlu kalmalı.
-- `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. Koparsa yeniden bağlanır, boşluğu sessizlikle doldurur.
+- `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. Koparsa yeniden bağlanır, boşluğu sessizlikle doldurur. `--check` / `--request` Ekran Kaydı iznini sorar/ister; panel bunu kullanır. Panel `sysaudio` kaynağından eskiyse onu çalıştırmaz (eski sürüm bayrağı tanımaz, yakalamaya başlar) ve "make" uyarısı gösterir.
 - `sysaudio`, `qrcode` ve `TV Cast.app` derlenmiş dosyalardır, git'e girmez.
 
 ## Korunacak kurallar
@@ -53,6 +56,7 @@ Otomatik test yok. Yayın kullanıcının ekranını ağa açar, `--tv` ayrıca 
 - Aşağıdaki gecikmeler ffmpeg'in eski açılış süresini de içerir.
 - Panel bu Mac'te tarayıcıyla uçtan uca denendi (başlat, izleyici listesi, durdur, kapat). TV Cast.app'ten yayın denenmedi: Ekran Kaydı iznini kullanıcı vermeli. Panelden TV yayını gerçek TV'de denenmedi.
 - `--quality low`, sabit hızlı akışla denenmedi. Ses yeniden bağlanması ayrıca denenmedi.
+- Gerçek yayınla denenmedi (yalnızca testlerle): caffeinate, TV'de "yeni istek eskisini öldürür", panelde "Ayarları aç" düğmesi (`sysaudio --request`), izleyici sayfasının "Yayın bitti" iletisi.
 
 ### Gecikme
 

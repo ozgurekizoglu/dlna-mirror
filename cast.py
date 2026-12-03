@@ -4,7 +4,6 @@ import http.server
 import os
 import re
 import socket
-import subprocess
 import threading
 import time
 import urllib.error
@@ -96,14 +95,16 @@ def discover(seconds=4):
     return out
 
 
-def soap(control, action, args="", tries=8, timeout=45):
+def soap(control, action, args="", tries=8, timeout=45, cancel=None):
+    """cancel (threading.Event) kurulunca denemeler bırakılır."""
     body = (f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
             f's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{AVT}">'
             f"<InstanceID>0</InstanceID>{args}</u:{action}></s:Body></s:Envelope>").encode()
     err = None
+    pause = cancel.wait if cancel else time.sleep
     for i in range(tries):
-        if i:
-            time.sleep(3)
+        if i and pause(3):
+            raise RuntimeError(f"{action}: durduruldu")
         try:
             req = urllib.request.Request(control, body, {
                 "Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{AVT}#{action}"'})
@@ -139,6 +140,10 @@ class WebCast:
     def running(self):
         return True
 
+    @property
+    def error(self):
+        return self.hub.error()
+
     def viewers(self):
         return self.hub.viewers()
 
@@ -158,7 +163,7 @@ class TvCast:
         self.name, self.ip, self.control = tv
         self.quality, self.since, self.log = quality, time.time(), log
         self.state, self.error = "Bağlanıyor", None
-        self.children = set()
+        self.procs = None  # TV'ye giden tek hat
         self.lock = threading.Lock()
         self.done = threading.Event()
         self.srv = self.serve()
@@ -197,26 +202,30 @@ class TvCast:
                 with cast.lock:
                     if cast.done.is_set():
                         return
-                    audio = subprocess.Popen([AUDIO], stdout=subprocess.PIPE)
-                    video = subprocess.Popen(ffmpeg_cmd(quality), stdin=audio.stdout, stdout=subprocess.PIPE)
-                    audio.stdout.close()
-                    cast.children.update((audio, video))
+                    if cast.procs:  # TV yeniden bağlandı; iki yakalama aynı anda takılıyor, yenisi kazanır
+                        web.stop_all(cast.procs)
+                    try:
+                        procs = cast.procs = web.spawn([AUDIO], ffmpeg_cmd(quality))
+                    except OSError as e:
+                        cast.procs = None
+                        cast.log(f"Yakalama başlamadı: {e}")
+                        return
                 cast.log("TV yayını almaya başladı")
                 self.connection.settimeout(60)
                 try:
                     while True:
-                        chunk = video.stdout.read1(65536)
+                        chunk = procs[0].stdout.read1(65536)
                         if not chunk:
                             break
                         self.wfile.write(chunk)
                 except OSError as e:
                     cast.log(f"TV bağlantıyı kapattı: {e}")
                 finally:
-                    for p in (video, audio):
-                        p.kill()
-                        p.wait()
-                        with cast.lock:
-                            cast.children.discard(p)
+                    web.stop_all(procs)
+                    procs[0].stdout.close()
+                    with cast.lock:
+                        if cast.procs is procs:
+                            cast.procs = None
 
             def log_message(self, *args):
                 pass
@@ -234,7 +243,8 @@ class TvCast:
                 f'<res protocolInfo="http-get:*:video/mpeg:*">{self.url}</res></item></DIDL-Lite>')
         try:
             soap(self.control, "SetAVTransportURI",
-                 f"<CurrentURI>{self.url}</CurrentURI><CurrentURIMetaData>{html.escape(meta)}</CurrentURIMetaData>")
+                 f"<CurrentURI>{self.url}</CurrentURI><CurrentURIMetaData>{html.escape(meta)}</CurrentURIMetaData>",
+                 cancel=self.done)
             if self.done.is_set():
                 return
             try:
@@ -244,7 +254,7 @@ class TvCast:
             while not self.done.wait(10):
                 try:
                     found = re.search(r"<CurrentTransportState>([^<]*)",
-                                      soap(self.control, "GetTransportInfo", tries=2))
+                                      soap(self.control, "GetTransportInfo", tries=2, cancel=self.done))
                 except RuntimeError as e:
                     self.log(str(e))
                     continue
@@ -255,6 +265,8 @@ class TvCast:
                 if state in self.ENDED:
                     self.close()  # TV'den durduruldu
         except RuntimeError as e:
+            if self.done.is_set():  # kullanıcı durdurdu
+                return
             self.error = str(e)
             self.log(f"HATA {e}")
             self.close()
@@ -264,11 +276,11 @@ class TvCast:
             if self.done.is_set():
                 return
             self.done.set()
-            children = list(self.children)
+            procs, self.procs = self.procs, None
         self.srv.shutdown()
         self.srv.server_close()
-        for p in children:
-            p.kill()
+        if procs:
+            web.stop_all(procs)
 
     def stop(self):
         was_running = self.running

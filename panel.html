@@ -93,7 +93,8 @@ h2 { font: 600 16px/1.3 var(--font-display); margin: 0; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); }
 .banner.error { background: var(--danger-soft); color: var(--danger); }
 .banner.info { background: var(--accent-soft); color: var(--accent-text); }
-.banner p { margin: 0; }
+.banner p { margin: 0; flex: 1; }
+.banner .btn { flex: none; padding: 6px 12px; }
 
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -269,6 +270,8 @@ details.help b { color: var(--fg); font-weight: 600; }
                   <button class="btn" id="copy" type="button">Kopyala</button>
                 </div>
                 <p class="hint">Adresi bilen herkes ekranını görür. Kod her başlatmada değişir. Video sessiz açılır; izleyen <b>Sesi aç</b>'a basmalı.</p>
+                <div><button class="btn" id="web-restart" type="button">Yeni adresle yeniden başlat</button></div>
+                <p class="hint" id="restart-hint">Herkesin bağlantısı kesilir, eski adres çalışmaz. Seçili kalite uygulanır.</p>
               </div>
             </div>
           </div>
@@ -318,7 +321,8 @@ details.help b { color: var(--fg); font-weight: 600; }
         <li><b>Telefon veya tarayıcı</b> için başlat'a bas, QR kodu okut. iPhone için iOS 17.1 veya üstü gerekir.</li>
         <li><b>Televizyon</b> için cihazları tara, listede çıkan TV'de <b>Yayınla</b>'ya bas.</li>
         <li>Ses Mac'ten de çıkar. Yankı olursa Mac'in sesini kıs.</li>
-        <li>Görüntü takılırsa kaliteyi <b>720p</b> yap; değişiklik bir sonraki başlatmada geçerli olur.</li>
+        <li>Görüntü takılırsa kaliteyi <b>720p</b> yap ve <b>Yeni adresle yeniden başlat</b>'a bas. Seçim hatırlanır.</li>
+        <li>Ekran yakalanırken Mac ve ekranı uyumaz; yakalama bitince normale döner.</li>
       </ol>
     </details>
   </main>
@@ -364,7 +368,14 @@ function duration(t) {
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function label(btn, text, spinning) { btn.replaceChildren(); if (spinning) btn.append(el('span', 'spin')); btn.append(text); }
 
-function banner(kind, text) { const b = el('div', 'banner ' + kind); b.append(el('p', null, text)); return b; }
+function banner(kind, text, button) { const b = el('div', 'banner ' + kind); b.append(el('p', null, text)); if (button) b.append(button); return b; }
+function accessButton() {
+  const b = el('button', 'btn'); b.type = 'button';
+  label(b, busy === 'access' ? 'Açılıyor…' : 'Ayarları aç', busy === 'access');
+  b.disabled = !!busy;
+  b.onclick = () => act('access', '/api/screen-access');
+  return b;
+}
 
 function render() {
   const banners = [];
@@ -372,6 +383,8 @@ function render() {
   if (actionError) banners.push(banner('error', actionError));
   if (state) {
     for (const p of state.problems) banners.push(banner('warn', p));
+    if (state.screen_access === false) banners.push(banner('warn', 'TV Cast\'in Ekran Kaydı izni yok; yayın siyah kalır veya başlamaz. Ayarlarda TV Cast\'i aç, sonra uygulamayı kapatıp yeniden aç.', accessButton()));
+    if (state.web && state.web.error) banners.push(banner('error', state.web.error));
     if (state.notice) banners.push(banner('info', state.notice));
   }
   $('banners').replaceChildren(...banners);
@@ -410,6 +423,12 @@ function render() {
   }
   $('web-foot').textContent = web ? (viewers.length ? viewers.length + ' cihaz izliyor' : 'İzleyici bekleniyor') : mode === 'tv' ? 'Başlatırsan TV yayını durur' : 'Hazır';
   $('web-start').hidden = web;
+  $('web-restart').disabled = !!busy || state.problems.length > 0;
+  label($('web-restart'), busy === 'web' ? 'Yeniden başlatılıyor…' : 'Yeni adresle yeniden başlat', busy === 'web');
+  const qualityChanged = web && quality() !== state.quality;
+  $('restart-hint').textContent = qualityChanged
+    ? 'Seçili kalite (' + (quality() === 'low' ? '720p' : '1080p') + ') yeniden başlatınca uygulanır. Herkesin bağlantısı kesilir, eski adres çalışmaz.'
+    : 'Herkesin bağlantısı kesilir, eski adres çalışmaz. Tanımadığın bir izleyici varsa kullan.';
   $('web-start').disabled = !!busy || state.problems.length > 0;
   label($('web-start'), busy === 'web' ? 'Başlatılıyor…' : 'Tarayıcı yayınını başlat', busy === 'web');
 
@@ -449,6 +468,15 @@ async function poll() {
 }
 
 $('web-start').onclick = () => act('web', '/api/web/start');
+$('web-restart').onclick = () => act('web', '/api/web/start');
+try {
+  const saved = localStorage.getItem('quality');
+  if (saved && document.getElementById('q-' + saved)) document.getElementById('q-' + saved).checked = true;
+} catch {}
+document.querySelectorAll('input[name="quality"]').forEach(r => r.addEventListener('change', () => {
+  try { localStorage.setItem('quality', quality()); } catch {}
+  render();
+}));
 $('stop').onclick = () => act('stop', '/api/stop');
 $('scan').onclick = async () => { scanned = false; await act('scan', '/api/tv/scan'); };
 $('copy').onclick = async () => {

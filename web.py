@@ -42,6 +42,31 @@ def codec_of(init):
     return f'video/mp4; codecs="avc1.{init[i + 5:i + 8].hex()},mp4a.40.2"'
 
 
+def spawn(audio_cmd, video_cmd):
+    """`ses | ffmpeg` hattını başlatır: [ffmpeg, ses, uyanık tutucu]. stop_all ile durdurulmalı."""
+    audio = subprocess.Popen(audio_cmd, stdout=subprocess.PIPE)
+    try:
+        video = subprocess.Popen(video_cmd, stdin=audio.stdout, stdout=subprocess.PIPE)
+    except OSError:
+        stop_all([audio])
+        raise
+    finally:
+        audio.stdout.close()
+    procs = [video, audio]
+    try:
+        # Mac veya ekran uyursa yakalama kararır. caffeinate ffmpeg bitince kendiliğinden çıkar.
+        procs.append(subprocess.Popen(["caffeinate", "-di", "-w", str(video.pid)]))
+    except OSError:
+        pass
+    return procs
+
+
+def stop_all(procs):
+    for p in procs:
+        p.kill()
+        p.wait()
+
+
 class Capture:
     """Tek ffmpeg hattı. Her parça anahtar kareyle başlar, izleyici her parçadan katılabilir."""
 
@@ -50,14 +75,13 @@ class Capture:
         self.viewers = set()
         self.init = None
         self.done = False
-        self.audio = subprocess.Popen(audio_cmd, stdout=subprocess.PIPE)
-        self.video = subprocess.Popen(video_cmd, stdin=self.audio.stdout, stdout=subprocess.PIPE)
-        self.audio.stdout.close()
+        self.failed = False  # ffmpeg ilk parçayı vermeden kendiliğinden bitti
+        self.procs = spawn(audio_cmd, video_cmd)
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
         head, moof = b"", b""
-        for kind, data in read_boxes(self.video.stdout):
+        for kind, data in read_boxes(self.procs[0].stdout):
             if kind in (b"ftyp", b"moov"):
                 head += data
                 if kind == b"moov":
@@ -74,7 +98,9 @@ class Capture:
                             q.put_nowait(moof + data)
                         except queue.Full:  # geride kaldı: kapat, sayfa canlı noktadan yeniden bağlanır
                             self.drop(q)
+        self.procs[0].stdout.close()
         with self.lock:
+            self.failed = not self.done and self.init is None
             self.done = True
             for q in list(self.viewers):
                 self.drop(q)
@@ -109,9 +135,9 @@ class Capture:
         self.stop()
 
     def stop(self):
-        for p in (self.video, self.audio):
-            p.kill()
-            p.wait()
+        with self.lock:
+            self.done = True
+        stop_all(self.procs)
 
 
 def device_of(user_agent):
@@ -148,10 +174,19 @@ class Hub:
         with self.lock:
             return sorted(self.watching.values(), key=lambda v: v["since"])
 
+    def error(self):
+        with self.lock:
+            if self.cap and self.cap.failed:
+                return ("Ekran yakalanamadı. Ekran Kaydı iznini kontrol et; ayrıntı için "
+                        "~/Library/Logs/TV Cast.log dosyasına bak.")
+            return None
+
     def join(self):
         with self.lock:
             q = self.cap.join() if self.cap else None
             if q is None:
+                if self.cap:
+                    self.cap.stop()  # eski hat ölmeden yenisi açılmasın: paralel yakalama takılıyor
                 self.cap = Capture(self.audio_cmd, self.make_video_cmd())
                 q = self.cap.join()
             if q is None:

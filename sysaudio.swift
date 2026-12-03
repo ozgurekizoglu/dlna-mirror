@@ -1,6 +1,15 @@
 // Sistem sesini stdout'a f32le 48 kHz stereo olarak yazar.
+// --check: Ekran Kaydı izni varsa 0, yoksa 1 ile çıkar; yakalama yapmaz.
+// --request: izni ister (macOS soruyu gösterir, uygulamayı ayar listesine ekler) ve --check gibi çıkar.
 import AVFoundation
+import CoreGraphics
 import ScreenCaptureKit
+
+switch CommandLine.arguments.dropFirst().first {
+case "--check": exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+case "--request": exit(CGRequestScreenCaptureAccess() ? 0 : 1)
+default: break
+}
 
 func put(_ out: [Float]) {
     out.withUnsafeBytes { raw in

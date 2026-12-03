@@ -27,6 +27,8 @@ async function session() {
   let timer, url;
   try {
     const res = await fetch(location.pathname.replace(/\/$/, '') + '/stream', { signal: abort.signal });
+    // Kod her başlatmada değişir; 404 bu adresin bir daha çalışmayacağı anlamına gelir.
+    if (res.status === 404) { msg.textContent = 'Yayın bitti. Mac\'te yeni yayın başlatıldıysa yeni adresi aç.'; return false; }
     if (!res.ok) throw new Error('Mac yayını veremiyor (' + res.status + ')');
     const codec = res.headers.get('X-Codec');
     if (!MS.isTypeSupported(codec)) { msg.textContent = 'Bu tarayıcı videoyu desteklemiyor.'; return false; }
@@ -68,8 +70,14 @@ async function session() {
 (async () => {
   if (!MS) { msg.textContent = 'Bu tarayıcı desteklenmiyor. iPhone için iOS 17.1 veya üstü gerekir.'; return; }
   for (;;) {
-    try { if (!await session()) return; } catch (e) { console.error(e); }
-    msg.textContent = 'Bağlantı koptu, yeniden bağlanılıyor…';
+    let why = 'Bağlantı koptu, yeniden bağlanılıyor…';
+    try { if (!await session()) return; }
+    catch (e) {
+      console.error(e);
+      if (e instanceof TypeError) why = 'Mac\'e ulaşılamıyor, yeniden deneniyor…';  // ağ hatası
+      else if (e.message.startsWith('Mac')) why = e.message + ', yeniden deneniyor…';
+    }
+    msg.textContent = why;
     await wait(2000);
   }
 })();

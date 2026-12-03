@@ -11,6 +11,7 @@ import cast
 
 
 def find_tv(want, wait=240):
+    log("TV aranıyor… (en fazla 4 dk; durdurmak: Ctrl-C)")
     end = time.time() + wait
     while True:
         tvs = [t for t in cast.discover() if not want or want == t[1] or want.lower() in t[0].lower()]

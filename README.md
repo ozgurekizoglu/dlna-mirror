@@ -30,6 +30,10 @@ Uygulama açıkken menü çubuğunda TV simgesi durur: **Paneli aç** ve **TV Ca
 
 - İlk yayında macOS, TV Cast için Ekran Kaydı izni ister. İzni verdikten sonra uygulamayı kapatıp yeniden açman gerekebilir.
 - Uygulama depo klasörünün yolunu içinde tutar. Depoyu taşırsan `make app`'i yeniden çalıştır. Uygulamayı Programlar klasörüne kopyalayabilirsin.
+- İzin yoksa panel uyarır; **Ayarları aç** düğmesi izni ister ve Ekran Kaydı ayarını açar.
+- Yayın sürerken **Yeni adresle yeniden başlat** herkesin bağlantısını keser ve yeni kod üretir; seçili kaliteyi de uygular. Kalite seçimi hatırlanır.
+- Ekran yakalanırken Mac ve ekranı uyumaz (`caffeinate`); yakalama bitince normale döner.
+- `git pull` sonrası `make` unutulursa panel "Ses yardımcısı güncel değil" der.
 - Kayıtlar: `~/Library/Logs/TV Cast.log`
 
 ## Komut satırı
@@ -50,6 +54,14 @@ Tarayıcıda video sessiz başlar; **Sesi aç** düğmesine bas.
 
 Durdurmak için Ctrl-C.
 
+## Testler
+
+```bash
+python3 -m unittest -v
+```
+
+Ekran yakalamaz, TV'ye bağlanmaz: ffmpeg, ses yardımcısı ve TV sahte süreçlerle taklit edilir.
+
 ## Nasıl çalışır
 
 - `cast.py` yayın motorudur; `mirror.py` (komut satırı) ve `panel.py` (kontrol paneli) onu kullanır.
@@ -64,7 +76,7 @@ Durdurmak için Ctrl-C.
 - Okul ve iş yeri ağları cihazların birbirini görmesini engelleyebilir; o zaman telefon hotspot'u kullan.
 - iPhone için iOS 17.1 veya üstü gerekir. Eski TV tarayıcıları desteklemeyebilir.
 - Yalnızca ana ekran yansıtılır.
-- TV ağdan düşerse yayın kendiliğinden yeniden başlamaz. Wireless Display menüsünü açmak TV'yi ağdan düşürebilir.
+- TV ağdan düşerse yayın kendiliğinden yeniden başlamaz. Tarayıcıda Mac yeni yayın başlatınca eski adres "Yayın bitti" der; yeni adresi açmak gerekir. Wireless Display menüsünü açmak TV'yi ağdan düşürebilir.
 - Adresi bilen herkes izleyebilir; kod her başlatmada değişir. Yayın şifresizdir ve bildirimler dahil ekrandaki her şeyi içerir. Güvenilmeyen ağda kullanma.
 - TV, komutu ara sıra `501` ile reddeder; birkaç kez yeniden denenir.
 - Aynı anda tek yayın açılır: panelde yeni yayın başlatmak eskisini durdurur. Terminalden açık bir yayın varken panel tarayıcı yayını başlatamaz.
