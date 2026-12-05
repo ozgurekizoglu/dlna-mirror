@@ -2,6 +2,7 @@
 """Yayını tarayıcıdan kontrol eden panel. Yalnızca bu Mac'ten açılır: http://127.0.0.1:8764"""
 import argparse
 import base64
+import errno
 import http.server
 import json
 import os
@@ -21,10 +22,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "panel.html")
 QR = os.path.join(HERE, "qrcode")
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+SCREEN_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
 
 
 def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def helper_outdated():
+    """Derlenmiş ses yardımcısı kaynağından eskiyse True (git pull sonrası make unutulmuş)."""
+    try:
+        return os.path.getmtime(cast.AUDIO) < os.path.getmtime(cast.AUDIO + ".swift")
+    except OSError:
+        return False
 
 
 def qr_data_url(text):
@@ -46,6 +56,7 @@ class Controller:
         self.devices = []
         self.scanning = False
         self.notice = None
+        self.access, self.access_at = None, 0.0
 
     def problems(self):
         out = []
@@ -53,9 +64,35 @@ class Controller:
             out.append("ffmpeg bulunamadı. Terminalde: brew install ffmpeg")
         if not os.access(cast.AUDIO, os.X_OK):
             out.append("Ses yardımcısı derlenmemiş. Depo klasöründe: make")
+        elif helper_outdated():
+            out.append("Ses yardımcısı güncel değil. Depo klasöründe: make")
         return out
 
+    def screen_access(self):
+        """Ekran Kaydı izni: True, False veya bilinmiyorsa None. 10 sn önbellekli."""
+        if time.time() - self.access_at > 10:
+            ok = None
+            if os.access(cast.AUDIO, os.X_OK) and not helper_outdated():  # eski sürüm --check'i tanımaz, yakalar
+                try:
+                    code = subprocess.run([cast.AUDIO, "--check"], capture_output=True, timeout=5).returncode
+                    ok = {0: True, 1: False}.get(code)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            self.access, self.access_at = ok, time.time()
+        return self.access
+
+    def ask_access(self):
+        """macOS izin sorusunu gösterir ve Ekran Kaydı ayarını açar."""
+        if os.access(cast.AUDIO, os.X_OK) and not helper_outdated():
+            try:
+                subprocess.run([cast.AUDIO, "--request"], capture_output=True, timeout=5)
+            except subprocess.SubprocessError:
+                pass
+        subprocess.run(["open", SCREEN_SETTINGS], check=True, timeout=10)
+        self.access_at = 0.0  # sonraki durumda yeniden sor
+
     def state(self):
+        access = self.screen_access()
         with self.lock:
             c = self.cast
             if c and not c.running:  # TV kendi tarafından durdu veya hata verdi
@@ -74,10 +111,11 @@ class Controller:
                 "scanning": self.scanning,
                 "notice": self.notice,
                 "problems": self.problems(),
+                "screen_access": access,
                 "now": time.time(),
             }
             if c and c.kind == "web":
-                out["web"] = {"url": c.url, "qr": self.qr, "viewers": c.viewers()}
+                out["web"] = {"url": c.url, "qr": self.qr, "viewers": c.viewers(), "error": c.error}
             if c and c.kind == "tv":
                 out["tv"] = {"name": c.name, "ip": c.ip, "state": c.state}
             return out
@@ -185,17 +223,21 @@ def make_server(ctl, quit_event):
                     ctl.scan()
                 elif self.path == "/api/stop":
                     ctl.stop()
+                elif self.path == "/api/screen-access":
+                    ctl.ask_access()
                 elif self.path == "/api/quit":
                     self.reply(200, {"ok": True})
                     quit_event.set()
                     return
                 else:
                     return self.send_error(404)
-            except (ValueError, OSError, RuntimeError) as e:
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as e:
                 log(f"İstek hatası {self.path}: {e}")
                 msg = str(e)
-                if isinstance(e, OSError) and e.errno == 48:
+                if isinstance(e, OSError) and e.errno == errno.EADDRINUSE:
                     msg = "Yayın portu (8765) kullanımda. Terminalden başlatılmış bir yayın açık olabilir."
+                elif isinstance(e, OSError) and e.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL):
+                    msg = "Ağ bağlantısı yok. Mac'i izleyecek cihazla aynı Wi-Fi'a bağla."
                 return self.reply(400, {"error": msg})
             self.reply(200, ctl.state())
 

@@ -11,7 +11,7 @@
   #msg { background: #000c; padding: 8px 14px; border-radius: 8px; }
   #msg:empty { display: none; }
 </style>
-<video id="v" muted autoplay playsinline></video>
+<video id="v" muted playsinline></video>
 <div id="bar"><span id="msg" role="status">Bağlanıyor…</span><button id="sound">Sesi aç</button><button id="full">Tam ekran</button></div>
 <script>
 const v = document.getElementById('v'), msg = document.getElementById('msg');
@@ -27,6 +27,8 @@ async function session() {
   let timer, url;
   try {
     const res = await fetch(location.pathname.replace(/\/$/, '') + '/stream', { signal: abort.signal });
+    // Kod her başlatmada değişir; 404 bu adresin bir daha çalışmayacağı anlamına gelir.
+    if (res.status === 404) { msg.textContent = 'Yayın bitti. Mac\'te yeni yayın başlatıldıysa yeni adresi aç.'; return false; }
     if (!res.ok) throw new Error('Mac yayını veremiyor (' + res.status + ')');
     const codec = res.headers.get('X-Codec');
     if (!MS.isTypeSupported(codec)) { msg.textContent = 'Bu tarayıcı videoyu desteklemiyor.'; return false; }
@@ -39,14 +41,24 @@ async function session() {
       sb.addEventListener('updateend', ok, { once: true });
       sb.addEventListener('error', () => bad(new Error('Video çözülemedi')), { once: true });
     });
+    // Canlı noktanın ~1,5 sn gerisinde oynat. Parçalar Wi-Fi'da topaklı gelir; yedek yoksa tampon
+    // boşalır, atlamak da sesi keser. Geride kalınca atlamak yerine biraz hızlı oynatıp yetiş.
+    const LEAD = 1.5;
     timer = setInterval(() => {
       const b = v.buffered;
       if (!b.length) return;
-      const i = b.length - 1, end = b.end(i);
-      // Canlı noktadan koptuysa veya boşluğa düştüyse öne atla.
-      if (v.currentTime < b.start(i) || end - v.currentTime > 2.5) v.currentTime = Math.max(b.start(i), end - 0.7);
-      if (v.paused) v.play().catch(() => {});
-    }, 500);
+      const i = b.length - 1, end = b.end(i), ahead = end - v.currentTime;
+      if (v.currentTime < b.start(i) || ahead > LEAD + 4) { v.currentTime = Math.max(b.start(i), end - LEAD); return; }
+      if (v.paused) {
+        if (ahead >= LEAD) v.play().catch(() => {});  // ilk açılış veya tampon boşaldıktan sonra
+      } else if (ahead < 0.1) {
+        v.pause();  // tampon bitti: takılarak çalmak yerine bir kez durup yeniden doldur
+      } else {
+        // Parçalar 0,5 sn: tampon her parçada bu kadar dalgalanır, eşik aralığı ondan geniş.
+        if (ahead > LEAD + 1) v.playbackRate = 1.1;
+        else if (ahead < LEAD + 0.5) v.playbackRate = 1;
+      }
+    }, 250);
     const reader = res.body.getReader();
     for (;;) {
       const { value, done } = await reader.read();
@@ -68,8 +80,14 @@ async function session() {
 (async () => {
   if (!MS) { msg.textContent = 'Bu tarayıcı desteklenmiyor. iPhone için iOS 17.1 veya üstü gerekir.'; return; }
   for (;;) {
-    try { if (!await session()) return; } catch (e) { console.error(e); }
-    msg.textContent = 'Bağlantı koptu, yeniden bağlanılıyor…';
+    let why = 'Bağlantı koptu, yeniden bağlanılıyor…';
+    try { if (!await session()) return; }
+    catch (e) {
+      console.error(e);
+      if (e instanceof TypeError) why = 'Mac\'e ulaşılamıyor, yeniden deneniyor…';  // ağ hatası
+      else if (e.message.startsWith('Mac')) why = e.message + ', yeniden deneniyor…';
+    }
+    msg.textContent = why;
     await wait(2000);
   }
 })();

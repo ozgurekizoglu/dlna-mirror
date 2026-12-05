@@ -1,6 +1,18 @@
 // Sistem sesini stdout'a f32le 48 kHz stereo olarak yazar.
+// --start <sn>: örnekler bu andan (CLOCK_UPTIME_RAW) başlayarak yakalandıkları yere yazılır; boşluk
+// sessizlikle dolar, çakışan örnek atılır. Böylece n. örneğin zamanı tam start + n/48000 olur ve ffmpeg
+// okuma anına bakmadan sesi görüntüye bağlayabilir. Verilmezse ilk ses parçasından başlar.
+// --check: Ekran Kaydı izni varsa 0, yoksa 1 ile çıkar; yakalama yapmaz.
+// --request: izni ister (macOS soruyu gösterir, uygulamayı ayar listesine ekler) ve --check gibi çıkar.
 import AVFoundation
+import CoreGraphics
 import ScreenCaptureKit
+
+switch CommandLine.arguments.dropFirst().first {
+case "--check": exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+case "--request": exit(CGRequestScreenCaptureAccess() ? 0 : 1)
+default: break
+}
 
 func put(_ out: [Float]) {
     out.withUnsafeBytes { raw in
@@ -12,8 +24,11 @@ func put(_ out: [Float]) {
         }
     }
 }
-// Kopma suresini sessizlikle doldurur ki ses goruntuden one kaymasin.
-var last: Date?
+let rate = 48000.0
+var start: Double? = CommandLine.arguments.firstIndex(of: "--start").flatMap {
+    $0 + 1 < CommandLine.arguments.count ? Double(CommandLine.arguments[$0 + 1]) : nil }
+var written = 0  // start'tan beri yazılan örnek (kare) sayısı
+let slack = 960  // 20 ms: saat oynamasına her seferinde dokunma
 
 final class Out: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of t: SCStreamOutputType) {
@@ -30,12 +45,26 @@ final class Out: NSObject, SCStreamOutput, SCStreamDelegate {
                     for i in 0..<n { out[i * 2 + ch] = p[i] }
                 }
             }
-            if let l = last {
-                let gap = Date().timeIntervalSince(l) - Double(n) / 48000
-                if gap > 0.5 { put([Float](repeating: 0, count: Int(gap * 48000) * 2)) }
+            // Ses parçasının zamanı sistem saatindedir (mach_absolute_time = CLOCK_UPTIME_RAW).
+            let pts = b.presentationTimeStamp.seconds
+            if start == nil { start = pts }
+            let behind = Int(((pts - start!) * rate).rounded()) - written
+            var skip = 0
+            if behind > slack {  // yakalama koptu veya geç başladı: aradaki süre sessiz
+                var left = behind
+                while left > 0 {
+                    let k = min(left, 4800)
+                    put([Float](repeating: 0, count: k * 2))
+                    left -= k
+                }
+                written += behind
+            } else if behind < -slack {  // fazla örnek: zamanı geçmiş kısmı at
+                skip = min(n, -behind)
             }
-            put(out)
-            last = Date()
+            if skip < n {
+                put(Array(out[(skip * 2)...]))
+                written += n - skip
+            }
         }
     }
     func stream(_ s: SCStream, didStopWithError e: Error) { fputs("ses koptu, yeniden baslatiliyor: \(e)\n", stderr); Task { await start() } }
