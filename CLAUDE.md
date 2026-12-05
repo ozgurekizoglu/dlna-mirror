@@ -37,7 +37,7 @@ python3 -m unittest -v         # testler, ~20 sn; ekran yakalamaz
 - Yayın sunucusu durdurulunca `server_close()` çağrılmalı, yoksa 8765 dolu kalır ve panel yeniden başlatamaz.
 - Tarayıcı yayınında her yol rastgele kodla korunur; kod sabitlenmez, CORS açılmaz, yakalama izleyici yokken çalışmaz.
 - İki yayında da tek arayüz adresine bağlan, `0.0.0.0` kullanma.
-- Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır: `capture_start()` değeri hem `audio_cmd` hem ffmpeg `-itsoffset` için aynı olmalı. Sesin zamanını ffmpeg'in okuma anından alma (`-use_wallclock_as_timestamps` + `aresample=async`): ffmpeg sesi düzensiz okuyunca (ağ, yük) ses her 0,33 sn'de 0,16 sn kesiliyor ve perdesi düşüyordu; TV'de ve telefonda 1080p'de görüldü, gerçek yakalamayla ölçüldü. Örnek sayısıyla zamanlama telefonda ve Mac tarayıcısında dinlenerek doğrulandı; TV'de bu yöntemle denenmedi, ses-görüntü senkronu ölçülmedi.
+- Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır: `capture_start()` değeri hem `audio_cmd` hem ffmpeg `-itsoffset` için aynı olmalı. Sesin zamanını ffmpeg'in okuma anından alma (`-use_wallclock_as_timestamps` + `aresample=async`): ffmpeg sesi düzensiz okuyunca (ağ, yük) ses her 0,33 sn'de 0,16 sn kesiliyor ve perdesi düşüyordu; TV'de ve telefonda 1080p'de görüldü, gerçek yakalamayla ölçüldü. Örnek sayısıyla zamanlama telefonda, Mac tarayıcısında ve Samsung TV'de (TV Cast.app'ten, 1080p ve 720p) dinlenerek doğrulandı; ses-görüntü senkronu ölçülmedi.
 - TV yayın sunucusu yalnızca TV'nin IP'sine ve `/screen.ts` yoluna yanıt verir. Yayın ekranın tamamını şifresiz taşır.
 - `discover()` yalnızca yanıtı veren IP'deki adresleri kabul eder.
 - Depoya IP, MAC, kullanıcı yolu, ekran kaydı veya log koyma.
@@ -54,7 +54,7 @@ python3 -m unittest -v         # testler, ~20 sn; ekran yakalamaz
 - avfoundation'da `nv12` takıldı, `bgr0` çalışıyor.
 - Saat düzeltmesinden sonra DLNA yolu gerçek TV'de denenmedi (dosyada ses farkı 0,11 sn ölçüldü).
 - Aşağıdaki gecikmeler ffmpeg'in eski açılış süresini de içerir.
-- Panel bu Mac'te tarayıcıyla uçtan uca denendi (başlat, izleyici listesi, durdur, kapat). TV Cast.app'ten yayın denenmedi: Ekran Kaydı iznini kullanıcı vermeli. Panelden TV yayını gerçek TV'de denenmedi.
+- Panel bu Mac'te tarayıcıyla uçtan uca denendi (başlat, izleyici listesi, durdur, kapat). TV Cast.app'ten TV yayını Samsung UE43TU8000'de 1080p ve 720p ile denendi, ses temiz; Vestel'de denenmedi.
 - `--quality low`, sabit hızlı akışla denenmedi. Ses yeniden bağlanması ayrıca denenmedi.
 - Gerçek yayınla denenmedi (yalnızca testlerle): caffeinate, TV'de "yeni istek eskisini öldürür", panelde "Ayarları aç" düğmesi (`sysaudio --request`), izleyici sayfasının "Yayın bitti" iletisi.
 
