@@ -152,8 +152,9 @@ def device_of(user_agent):
 class Hub:
     """İlk izleyicide yakalamayı başlatır, son izleyici çıkınca durdurur."""
 
-    def __init__(self, audio_cmd, make_video_cmd):
-        self.audio_cmd, self.make_video_cmd = audio_cmd, make_video_cmd
+    def __init__(self, make_cmds):
+        """make_cmds: her yakalamada yeni (ses komutu, ffmpeg komutu)."""
+        self.make_cmds = make_cmds
         self.lock = threading.Lock()
         self.cap = None
         self.watching = {}
@@ -187,7 +188,7 @@ class Hub:
             if q is None:
                 if self.cap:
                     self.cap.stop()  # eski hat ölmeden yenisi açılmasın: paralel yakalama takılıyor
-                self.cap = Capture(self.audio_cmd, self.make_video_cmd())
+                self.cap = Capture(*self.make_cmds())
                 q = self.cap.join()
             if q is None:
                 raise OSError("ekran yakalama başlamadı")

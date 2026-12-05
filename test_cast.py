@@ -102,7 +102,7 @@ class BoxTests(unittest.TestCase):
 
 class CaptureTests(unittest.TestCase):
     def setUp(self):
-        self.hub = web.Hub(AUDIO_CMD, lambda: MP4_CMD)
+        self.hub = web.Hub(lambda: (AUDIO_CMD, MP4_CMD))
 
     def tearDown(self):
         self.hub.stop()
@@ -155,7 +155,7 @@ class CaptureTests(unittest.TestCase):
         cap.leave(q)
 
     def test_failed_capture_reports_error(self):
-        hub = web.Hub(AUDIO_CMD, lambda: FAIL_CMD)
+        hub = web.Hub(lambda: (AUDIO_CMD, FAIL_CMD))
         cap, q = hub.join()
         self.assertIsNone(q.get(timeout=5))
         self.assertTrue(dead(cap.procs))
@@ -170,7 +170,7 @@ class CaptureTests(unittest.TestCase):
 
 class WebServerTests(unittest.TestCase):
     def setUp(self):
-        self.hub = web.Hub(AUDIO_CMD, lambda: MP4_CMD)
+        self.hub = web.Hub(lambda: (AUDIO_CMD, MP4_CMD))
         self.token = web.new_token()
         self.srv = web.make_server("127.0.0.1", 0, self.hub, self.token)
         self.port = self.srv.server_port
@@ -224,6 +224,59 @@ class WebServerTests(unittest.TestCase):
     def test_no_capture_without_viewer(self):
         self.get("/" + self.token)[0].close()
         self.assertIsNone(self.hub.cap)
+
+
+class CommandTests(unittest.TestCase):
+    def test_audio_timed_by_samples_from_shared_start(self):
+        for cmd in (cast.ffmpeg_cmd("high", 1234.5), cast.ffmpeg_web_cmd("low", 1234.5)):
+            self.assertNotIn("-use_wallclock_as_timestamps", cmd)  # okuma anı sesi bozuyordu
+            self.assertFalse(any("aresample" in a for a in cmd))
+            self.assertEqual(cmd[cmd.index("-itsoffset") + 1], "1234.500000")
+            self.assertEqual(cmd[cmd.index("-output_ts_offset") + 1], "-1234.500000")
+        self.assertEqual(cast.audio_cmd(1234.5)[1:], ["--start", "1234.500000"])
+
+
+class RelayTest(unittest.TestCase):
+    """ffmpeg çıktısı TV'ye tamponla gider; yavaş TV ffmpeg'i bekletmemeli."""
+
+    def pipe(self, data):
+        r, w = os.pipe()
+        def feed():
+            with os.fdopen(w, "wb") as f:
+                f.write(data)
+        threading.Thread(target=feed, daemon=True).start()
+        return os.fdopen(r, "rb")
+
+    def test_slow_receiver_does_not_block_source(self):
+        src, got = self.pipe(b"x" * 1_000_000), []
+        def slow_write(c):
+            time.sleep(0.05)  # ilk yazma sürerken kaynağın tamamı okunmuş olmalı
+            got.append(c)
+        t0 = time.time()
+        threading.Thread(target=lambda: cast.relay(src, slow_write), daemon=True).start()
+        while not src.closed and time.time() - t0 < 2:
+            time.sleep(0.01)
+        self.assertTrue(src.closed)  # 64 KB'lık boru tıkanmadan 1 MB okundu
+        self.assertLess(time.time() - t0, 1)
+
+    def test_delivers_everything(self):
+        got = bytearray()
+        self.assertTrue(cast.relay(self.pipe(b"abc" * 100_000), got.extend))
+        self.assertEqual(bytes(got), b"abc" * 100_000)
+
+    def test_overflow_gives_up(self):
+        stuck = threading.Event()
+        def write(c):
+            stuck.wait(2)
+        self.assertFalse(cast.relay(self.pipe(b"x" * 1_000_000), write, limit=100_000))
+        stuck.set()
+
+    def test_write_error_propagates(self):
+        def write(c):
+            raise BrokenPipeError(errno.EPIPE, "kapandı")
+        src = self.pipe(b"x" * 1000)
+        with self.assertRaises(BrokenPipeError):
+            cast.relay(src, write)
 
 
 class FakeRenderer:
@@ -296,7 +349,7 @@ class TvCastTests(unittest.TestCase):
     def setUp(self):
         self.saved = cast.AUDIO, cast.ffmpeg_cmd
         cast.AUDIO = FAKE_AUDIO
-        cast.ffmpeg_cmd = lambda quality: [sys.executable, "-c", FAKE_TS]
+        cast.ffmpeg_cmd = lambda quality, start: [sys.executable, "-c", FAKE_TS]
         self.r = FakeRenderer()
         self.logs = []
         self.tv = cast.TvCast(("Test TV", "127.0.0.1", self.r.control), "high", self.logs.append)

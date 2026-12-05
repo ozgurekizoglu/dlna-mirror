@@ -21,13 +21,13 @@ python3 -m unittest -v         # testler, ~20 sn; ekran yakalamaz
 
 ## Mimari
 
-- `cast.py`: yayın motoru. ffmpeg komutları, SSDP keşfi, `soap`, `WebCast` ve `TvCast`. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır; yeni istek gelince eski hat öldürülür (aynı anda tek yakalama).
+- `cast.py`: yayın motoru. ffmpeg komutları, SSDP keşfi, `soap`, `WebCast` ve `TvCast`. TV yolunda her GET isteği kendi `sysaudio | ffmpeg` hattını başlatır; yeni istek gelince eski hat öldürülür (aynı anda tek yakalama). ffmpeg çıktısı `relay` ile tamponlanarak gönderilir; ağ takılınca ffmpeg ve yakalama beklemez.
 - `web.spawn` / `web.stop_all`: iki yolun ortak `sysaudio | ffmpeg | caffeinate -di -w <ffmpeg>` hattı. caffeinate yakalama sürerken Mac'in ve ekranın uyumasını engeller, ffmpeg bitince kendisi çıkar.
 - `mirror.py`: komut satırı. `panel.py` + `panel.html`: kontrol paneli; `Controller` aynı anda tek yayın tutar, başlat/durdur sırayla çalışır.
 - `qrcode.swift`: paneldeki QR kodu üretir. `launcher.swift`: TV Cast.app'in kendisi; paneli alt süreç olarak başlatır, menü çubuğunda durur, panel kapanınca çıkar. Depo yolu Info.plist'teki `TVCastRepo` anahtarındadır. Kabuk betiği uygulama yapma: macOS onu takip edemiyor, ikinci açılışta "artık açık değil" hatası veriyor.
-- `web.py` + `viewer.html`: tarayıcı yolu. `Hub` tek `Capture` hattını bütün izleyicilere dağıtır; geride kalan izleyici kapatılır, sayfa yeniden bağlanır. Sayfa MSE / ManagedMediaSource kullanır.
+- `web.py` + `viewer.html`: tarayıcı yolu. `Hub` tek `Capture` hattını bütün izleyicilere dağıtır; geride kalan izleyici kapatılır, sayfa yeniden bağlanır. Sayfa MSE / ManagedMediaSource kullanır. Sayfa canlı noktanın ~1,5 sn gerisinde oynatır (eskiden ~0,4 sn), geride kalınca atlamak yerine 1,1× hızla yetişir; `autoplay` bu yedeği bozar.
 - Yalnızca standart kütüphane; Python 3.9 ile uyumlu kalmalı.
-- `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. Koparsa yeniden bağlanır, boşluğu sessizlikle doldurur. `--check` / `--request` Ekran Kaydı iznini sorar/ister; panel bunu kullanır. Panel `sysaudio` kaynağından eskiyse onu çalıştırmaz (eski sürüm bayrağı tanımaz, yakalamaya başlar) ve "make" uyarısı gösterir.
+- `sysaudio.swift`: ScreenCaptureKit ile sistem sesini stdout'a f32le 48 kHz stereo yazar. `--start <CLOCK_UPTIME_RAW>` ile her örneği ScreenCaptureKit zaman damgasındaki yerine yazar: boşluk sessizlikle dolar, fazlası atılır; n. örnek tam start + n/48000 anıdır. Koparsa yeniden bağlanır. `--check` / `--request` Ekran Kaydı iznini sorar/ister; panel bunu kullanır. Panel `sysaudio` kaynağından eskiyse onu çalıştırmaz (eski sürüm bayrağı tanımaz, yakalamaya başlar) ve "make" uyarısı gösterir.
 - `sysaudio`, `qrcode` ve `TV Cast.app` derlenmiş dosyalardır, git'e girmez.
 
 ## Korunacak kurallar
@@ -37,7 +37,7 @@ python3 -m unittest -v         # testler, ~20 sn; ekran yakalamaz
 - Yayın sunucusu durdurulunca `server_close()` çağrılmalı, yoksa 8765 dolu kalır ve panel yeniden başlatamaz.
 - Tarayıcı yayınında her yol rastgele kodla korunur; kod sabitlenmez, CORS açılmaz, yakalama izleyici yokken çalışmaz.
 - İki yayında da tek arayüz adresine bağlan, `0.0.0.0` kullanma.
-- Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır; ffmpeg komutu hemen çalıştırılmalı. `-probesize 32` olmadan ffmpeg sesi 4 sn bekletir ve ses 1,4 sn geri kalır.
+- Ses ve görüntü aynı saate (CLOCK_UPTIME_RAW) bağlıdır: `capture_start()` değeri hem `audio_cmd` hem ffmpeg `-itsoffset` için aynı olmalı. Sesin zamanını ffmpeg'in okuma anından alma (`-use_wallclock_as_timestamps` + `aresample=async`): ffmpeg sesi düzensiz okuyunca (ağ, yük) ses her 0,33 sn'de 0,16 sn kesiliyor ve perdesi düşüyordu; TV'de ve telefonda 1080p'de görüldü, gerçek yakalamayla ölçüldü. Örnek sayısıyla zamanlama telefonda ve Mac tarayıcısında dinlenerek doğrulandı; TV'de bu yöntemle denenmedi, ses-görüntü senkronu ölçülmedi.
 - TV yayın sunucusu yalnızca TV'nin IP'sine ve `/screen.ts` yoluna yanıt verir. Yayın ekranın tamamını şifresiz taşır.
 - `discover()` yalnızca yanıtı veren IP'deki adresleri kabul eder.
 - Depoya IP, MAC, kullanıcı yolu, ekran kaydı veya log koyma.

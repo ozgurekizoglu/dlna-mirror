@@ -1,4 +1,5 @@
 """Yayın motoru: ekranı ve sesi tarayıcılara veya DLNA TV'ye gönderir."""
+import collections
 import html
 import http.server
 import os
@@ -21,22 +22,32 @@ QUALITY = {  # genişlik, yükseklik, video, ses, sabit toplam bit hızı
     "high": (1920, 1080, "8M", "192k", "10M"),
     "low": (1280, 720, "1500k", "128k", "2500k"),
 }
+BACKLOG = 16 * 1024 * 1024  # TV'ye gidemeyen en fazla veri; 10 Mbit/s'de ~13 sn
 
 
-def encode_cmd(quality, gop):
-    """Komut üretildiği ana bağlıdır; hemen çalıştırılmalı."""
+def capture_start():
+    """Ses ve görüntünün ortak başlangıç anı. avfoundation bu saati (CLOCK_UPTIME_RAW) kullanır."""
+    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
+
+def audio_cmd(start):
+    """sysaudio, n. örneği tam start + n/48000 anına denk gelecek biçimde yazar."""
+    return [AUDIO, "--start", f"{start:.6f}"]
+
+
+def encode_cmd(quality, gop, start):
+    """start, sesin audio_cmd(start) ile aldığı değer olmalı."""
     w, h, vb, ab, _ = QUALITY[quality]
-    # avfoundation sistem saatini kullanır. Sesi de ona bağla; yoksa ffmpeg'in açılış süresi kadar geri kalır.
-    uptime = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    # Sesin zamanı örnek sayısından gelir; ffmpeg'in okuma anına bakılmaz. Okuma anı (duvar saati) ağ
+    # veya yük yüzünden ffmpeg sesi geç okuyunca sıkışıyordu: aresample sesi esnetip kesiyordu.
     probe = ["-probesize", "32", "-analyzeduration", "0"]
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-copyts",
-        *probe, "-use_wallclock_as_timestamps", "1", "-itsoffset", f"{uptime - time.time():.6f}",
+        *probe, "-itsoffset", f"{start:.6f}",
         "-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
         *probe, "-thread_queue_size", "64", "-f", "avfoundation", "-framerate", "30",
         "-pixel_format", "bgr0", "-capture_cursor", "1", "-i", "Capture screen 0:none",
-        "-map", "1:v", "-map", "0:a", "-output_ts_offset", f"{-uptime:.6f}",
-        "-af", "aresample=async=1000:min_hard_comp=0.1",
+        "-map", "1:v", "-map", "0:a", "-output_ts_offset", f"{-start:.6f}",
         "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:"
                f"out_color_matrix=bt709:out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
         "-r", "30", "-c:v", "h264_videotoolbox", "-realtime", "1", "-profile:v", "high", "-level", "4.1",
@@ -46,17 +57,60 @@ def encode_cmd(quality, gop):
     ]
 
 
-def ffmpeg_cmd(quality):
+def ffmpeg_cmd(quality, start):
     """TV için MPEG-TS."""
     # Sabit hız, TV'nin başlangıç tamponunu erken doldurur: MB181X'te ~8,9 sn yerine ~7 sn gecikme.
-    return encode_cmd(quality, 30) + [
+    return encode_cmd(quality, 30, start) + [
         "-muxdelay", "0", "-muxpreload", "0", "-muxrate", QUALITY[quality][4], "-f", "mpegts", "pipe:1"]
 
 
-def ffmpeg_web_cmd(quality):
+def ffmpeg_web_cmd(quality, start):
     """Tarayıcı için parçalı MP4; her parça yarım saniye ve anahtar kareyle başlar."""
-    return encode_cmd(quality, 15) + [
+    return encode_cmd(quality, 15, start) + [
         "-movflags", "frag_keyframe+empty_moov+default_base_moof+frag_discont", "-f", "mp4", "pipe:1"]
+
+
+def relay(src, write, limit=BACKLOG):
+    """src'yi (ffmpeg çıktısı) hemen okuyup write ile gönderir; src bitince onu kapatır.
+    Ağ takılınca ffmpeg ve yakalama beklememeli; TV'nin kendi tamponu kısa takılmaları karşılar.
+    Veri bitince True, bekleyen veri limit'i aşınca False döner; write'ın hatası yukarı çıkar."""
+    chunks, cond = collections.deque(), threading.Condition()
+    state = {"size": 0, "end": None}  # end: eof, overflow veya closed
+
+    def pump():
+        with src:
+            while True:
+                try:
+                    c = src.read1(65536)
+                except (OSError, ValueError):
+                    c = b""
+                with cond:
+                    if not state["end"]:
+                        if not c:
+                            state["end"] = "eof"
+                        elif state["size"] + len(c) > limit:
+                            state["end"] = "overflow"
+                        else:
+                            chunks.append(c)
+                            state["size"] += len(c)
+                        cond.notify()
+                if not c:
+                    return  # gönderici bıraksa da ffmpeg ölene kadar okunur, boru tıkanmaz
+
+    threading.Thread(target=pump, daemon=True).start()
+    try:
+        while True:
+            with cond:
+                while not chunks and not state["end"]:
+                    cond.wait()
+                if state["end"] == "overflow" or not chunks:
+                    return state["end"] == "eof"
+                c = chunks.popleft()
+                state["size"] -= len(c)
+            write(c)
+    finally:
+        with cond:
+            state["end"] = state["end"] or "closed"
 
 
 def discover(seconds=4):
@@ -132,7 +186,10 @@ class WebCast:
     def __init__(self, quality):
         self.quality, self.since = quality, time.time()
         self.host, token = route_ip(), web.new_token()
-        self.hub = web.Hub([AUDIO], lambda: ffmpeg_web_cmd(quality))
+        def cmds():
+            start = capture_start()
+            return audio_cmd(start), ffmpeg_web_cmd(quality, start)
+        self.hub = web.Hub(cmds)
         self.srv = web.make_server(self.host, web.PORT, self.hub, token)  # port doluysa OSError
         self.url = f"http://{self.host}:{web.PORT}/{token}"
 
@@ -205,7 +262,8 @@ class TvCast:
                     if cast.procs:  # TV yeniden bağlandı; iki yakalama aynı anda takılıyor, yenisi kazanır
                         web.stop_all(cast.procs)
                     try:
-                        procs = cast.procs = web.spawn([AUDIO], ffmpeg_cmd(quality))
+                        start = capture_start()
+                        procs = cast.procs = web.spawn(audio_cmd(start), ffmpeg_cmd(quality, start))
                     except OSError as e:
                         cast.procs = None
                         cast.log(f"Yakalama başlamadı: {e}")
@@ -213,16 +271,12 @@ class TvCast:
                 cast.log("TV yayını almaya başladı")
                 self.connection.settimeout(60)
                 try:
-                    while True:
-                        chunk = procs[0].stdout.read1(65536)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
+                    if not relay(procs[0].stdout, self.wfile.write):
+                        cast.log("TV yayını yetiştiremiyor, bağlantı kesildi; ağ yavaş olabilir, düşük kaliteyi deneyin")
                 except OSError as e:
                     cast.log(f"TV bağlantıyı kapattı: {e}")
                 finally:
-                    web.stop_all(procs)
-                    procs[0].stdout.close()
+                    web.stop_all(procs)  # relay stdout'u ffmpeg bitince kendisi kapatır
                     with cast.lock:
                         if cast.procs is procs:
                             cast.procs = None
