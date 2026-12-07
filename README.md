@@ -50,7 +50,7 @@ Tarayıcıda video sessiz başlar; **Sesi aç** düğmesine bas.
 |---|---|
 | `--tv [AD_VEYA_IP]` | Tarayıcı yerine DLNA TV'ye gönder |
 | `--list` | Ağdaki DLNA TV'leri göster (telefon ve bilgisayarlar çıkmaz) |
-| `--quality low` | 720p, 1,5 Mbit/s; varsayılan 1080p, 8 Mbit/s (her izleyici için) |
+| `--quality low` | 720p, 1,5 Mbit/s; varsayılan 1080p, 8 Mbit/s (her izleyici için). `480p` (800 kbit/s) ve `360p` (500 kbit/s) çok zayıf ağ içindir |
 
 Durdurmak için Ctrl-C.
 

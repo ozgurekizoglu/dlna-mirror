@@ -1,4 +1,7 @@
 APP = TV Cast.app
+# Ekran Kaydı izni imzaya bağlıdır. Ad-hoc imza (-) her derlemede değişir ve izin kaybolur;
+# anahtarlıkta geliştirici sertifikası varsa onunla imzalanır, izin derlemeler arasında kalır.
+SIGN ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $$2; exit}'),-)
 
 all: sysaudio qrcode
 
@@ -27,7 +30,7 @@ app: all launcher.swift
 	  '<key>TVCastRepo</key><string></string>' \
 	  '</dict></plist>' > "$(APP)/Contents/Info.plist"
 	plutil -replace TVCastRepo -string "$(CURDIR)" "$(APP)/Contents/Info.plist"
-	codesign --force --sign - "$(APP)"
+	codesign --force --sign "$(SIGN)" "$(APP)"
 
 .PHONY: all app clean
 clean:
