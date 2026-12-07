@@ -39,6 +39,8 @@ def read_boxes(stream):
 def codec_of(init):
     """Başlangıç parçasındaki avcC'den tarayıcının istediği codec adını çıkarır."""
     i = init.find(b"avcC")
+    if i < 0 or len(init) < i + 8:
+        raise ValueError("başlangıç parçasında avcC yok")
     return f'video/mp4; codecs="avc1.{init[i + 5:i + 8].hex()},mp4a.40.2"'
 
 
@@ -157,6 +159,7 @@ class Hub:
         self.make_cmds = make_cmds
         self.lock = threading.Lock()
         self.cap = None
+        self.closed = False  # stop sonrası yeni yakalama açılmaz
         self.watching = {}
 
     def seen(self, ip, user_agent):
@@ -184,6 +187,8 @@ class Hub:
 
     def join(self):
         with self.lock:
+            if self.closed:  # sunucu kapanırken içeride kalmış istek yakalamayı yeniden açmasın
+                raise OSError("yayın durduruldu")
             q = self.cap.join() if self.cap else None
             if q is None:
                 if self.cap:
@@ -196,6 +201,7 @@ class Hub:
 
     def stop(self):
         with self.lock:
+            self.closed = True
             if self.cap:
                 self.cap.stop()
 
@@ -240,12 +246,16 @@ def make_server(host, port, hub, token):
                     init = q.get(timeout=20)
                 except queue.Empty:
                     init = None
-                if init is None:
+                try:
+                    codec = codec_of(init) if init else None
+                except ValueError:
+                    codec = None  # ffmpeg beklenmeyen çıktı verdi; tarayıcı yanlış codec'le takılmasın
+                if codec is None:
                     return self.send_error(503)
                 key = hub.seen(self.client_address[0], self.headers.get("User-Agent", ""))
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
-                self.send_header("X-Codec", codec_of(init))
+                self.send_header("X-Codec", codec)
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()

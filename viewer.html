@@ -37,9 +37,13 @@ async function session() {
     url = v.src = URL.createObjectURL(ms);
     await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
     const sb = ms.addSourceBuffer(codec);
+    // Her eklemede iki dinleyici kurulur; çalışmayanı da kaldırılmalı, yoksa saatlerce süren
+    // yayında binlerce dinleyici birikir (saniyede ~2 parça).
     const idle = () => new Promise((ok, bad) => {
-      sb.addEventListener('updateend', ok, { once: true });
-      sb.addEventListener('error', () => bad(new Error('Video çözülemedi')), { once: true });
+      const done = () => { sb.removeEventListener('error', fail); ok(); };
+      const fail = () => { sb.removeEventListener('updateend', done); bad(new Error('Video çözülemedi')); };
+      sb.addEventListener('updateend', done, { once: true });
+      sb.addEventListener('error', fail, { once: true });
     });
     // Canlı noktanın ~1,5 sn gerisinde oynat. Parçalar Wi-Fi'da topaklı gelir; yedek yoksa tampon
     // boşalır, atlamak da sesi keser. Geride kalınca atlamak yerine biraz hızlı oynatıp yetiş.

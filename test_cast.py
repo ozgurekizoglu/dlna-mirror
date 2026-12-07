@@ -87,6 +87,8 @@ class BoxTests(unittest.TestCase):
 
     def test_codec_of(self):
         self.assertEqual(web.codec_of(INIT), 'video/mp4; codecs="avc1.640029,mp4a.40.2"')
+        with self.assertRaises(ValueError):
+            web.codec_of(box(b"ftyp") + box(b"moov"))
 
     def test_device_of(self):
         self.assertEqual(web.device_of("Mozilla/5.0 (iPhone; CPU iPhone OS 17_1)"), "iPhone")
@@ -163,6 +165,15 @@ class CaptureTests(unittest.TestCase):
         cap.leave(q)
         self.assertIn("Ekran Kaydı", hub.error(), "izleyici çıkışı hatayı silmez")
 
+    def test_no_capture_after_stop(self):
+        cap, q = self.hub.join()
+        q.get(timeout=5)
+        self.hub.stop()
+        self.assertTrue(dead(cap.procs))
+        with self.assertRaises(OSError):  # durdurma anında içeride kalan istek yakalamayı açmamalı
+            self.hub.join()
+        self.assertIs(self.hub.cap, cap)
+
     def test_missing_ffmpeg_raises_and_cleans_up(self):
         with self.assertRaises(OSError):
             web.spawn(AUDIO_CMD, [os.path.join(TMP, "yok")])
@@ -234,6 +245,16 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("-itsoffset") + 1], "1234.500000")
             self.assertEqual(cmd[cmd.index("-output_ts_offset") + 1], "-1234.500000")
         self.assertEqual(cast.audio_cmd(1234.5)[1:], ["--start", "1234.500000"])
+
+    def test_low_resolutions(self):
+        for q, size in (("480p", "854:480"), ("360p", "640:360")):
+            cmd = cast.ffmpeg_cmd(q, 0)
+            vf = cmd[cmd.index("-vf") + 1]
+            self.assertIn("scale=" + size, vf)
+            self.assertIn("pad=" + size, vf)
+            self.assertEqual(cmd[cmd.index("-muxrate") + 1], cast.QUALITY[q][4])
+            web_cmd = cast.ffmpeg_web_cmd(q, 0)
+            self.assertIn("scale=" + size, web_cmd[web_cmd.index("-vf") + 1])
 
 
 class RelayTest(unittest.TestCase):
@@ -458,6 +479,14 @@ class PanelTests(unittest.TestCase):
     def test_post_needs_custom_header(self):
         r, _ = self.req("POST", "/api/stop", {}, {"Content-Type": "application/json"})
         self.assertEqual(r.status, 403)
+
+    def test_low_quality_accepted(self):
+        got = []
+        self.ctl.start_web = got.append  # gerçek yayın açılmaz
+        for q in ("480p", "360p"):
+            r, _ = self.post("/api/web/start", {"quality": q})
+            self.assertEqual(r.status, 200)
+        self.assertEqual(got, ["480p", "360p"])
 
     def test_bad_quality(self):
         r, body = self.post("/api/web/start", {"quality": "ultra"})

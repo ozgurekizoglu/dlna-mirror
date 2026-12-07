@@ -31,7 +31,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tv", nargs="?", const="", metavar="AD_VEYA_IP",
                     help="tarayıcı yerine DLNA TV'ye gönder; birden fazlaysa adı veya IP'si")
-    ap.add_argument("--quality", choices=cast.QUALITY, default="high", help="high: 1080p 8M, low: 720p 1,5M")
+    ap.add_argument("--quality", choices=cast.QUALITY, default="high", help="high: 1080p 8M, low: 720p 1,5M, 480p: 800k, 360p: 500k")
     ap.add_argument("--list", action="store_true", help="ağdaki DLNA TV'leri göster ve çık")
     a = ap.parse_args()
     if a.list:
@@ -62,9 +62,14 @@ def main():
             c = cast.TvCast(tv, a.quality, log)
     except KeyboardInterrupt:
         return
+    shown = None
     try:
         while c.running:
             time.sleep(1)
+            if c.kind == "web" and c.error != shown:  # panel bunu gösterir; komut satırında sessiz kalıyordu
+                shown = c.error
+                if shown:
+                    log(shown)
     except KeyboardInterrupt:
         pass
     finally:

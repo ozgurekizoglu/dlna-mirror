@@ -21,6 +21,8 @@ AUDIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sysaudio")
 QUALITY = {  # genişlik, yükseklik, video, ses, sabit toplam bit hızı
     "high": (1920, 1080, "8M", "192k", "10M"),
     "low": (1280, 720, "1500k", "128k", "2500k"),
+    "480p": (854, 480, "800k", "96k", "1200k"),  # 480p ve 360p gerçek yayınla denenmedi
+    "360p": (640, 360, "500k", "64k", "800k"),
 }
 BACKLOG = 16 * 1024 * 1024  # TV'ye gidemeyen en fazla veri; 10 Mbit/s'de ~13 sn
 
